@@ -1,0 +1,35 @@
+MINHAS FINANÇAS, VERSÃO INSTALÁVEL
+
+1. FIREBASE (console.firebase.google.com)
+   a) Criar projeto. Em "Adicionar app" escolha Web (</>) e copie o bloco firebaseConfig.
+      Cole os valores no arquivo firebase-config.js (ou mande para o Claude).
+   b) Authentication > Método de login > Google > Ativar.
+   c) Firestore Database > Criar banco > modo de produção > região southamerica-east1.
+   d) Firestore > aba Regras: apague tudo, cole o conteúdo de firestore-regras.txt e Publique.
+
+2. PUBLICAR NO GITHUB PAGES (github.com, pelo PC)
+   a) Crie uma conta, se não tiver. Botão "New repository", nome: financas, Public, Create.
+   b) Clique em "uploading an existing file" e arraste TODOS os arquivos desta pasta.
+      Commit changes.
+   c) Settings > Pages > Branch: main, pasta / (root) > Save.
+      Em 1 ou 2 minutos o endereço aparece: https://SEU-USUARIO.github.io/financas/
+   d) No Firebase: Authentication > Configurações > Domínios autorizados > Adicionar:
+      SEU-USUARIO.github.io
+
+3. NO PC E NO CELULAR
+   a) Abra o endereço no Chrome e entre com o Google.
+   b) Celular: menu do Chrome > Instalar app. PC: ícone de instalar na barra de endereço.
+   c) No app ANTIGO (arquivo .html): cadeado > Exportar backup.
+      No app NOVO: cadeado > Importar backup. Faça isso uma vez só, em qualquer aparelho.
+
+4. LEMBRETE (script.google.com)
+   a) Novo projeto. Apague o que tiver e cole o conteúdo de lembrete-apps-script.gs. Salve.
+   b) No topo, escolha a função "autorizar" e clique em Executar. Autorize o acesso à agenda
+      (se aparecer "app não verificado": Avançado > Acessar projeto).
+   c) Implantar > Nova implantação > tipo App da Web.
+      Executar como: Eu. Quem pode acessar: Qualquer pessoa. Implantar.
+   d) Copie o link que termina em /exec. No app: cadeado > Link do lembrete > Salvar link.
+   e) Toque em "Testar aviso": em uns 2 minutos a agenda do celular avisa.
+
+Os arquivos do site não têm nenhum dado pessoal. Seus dados ficam só no Firestore,
+protegidos pelo seu login Google.
