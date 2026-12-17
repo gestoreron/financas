@@ -1362,13 +1362,13 @@ function review(items,meio,mesK){
   if(!items.length){toast("Nenhum lançamento encontrado no arquivo");return;}
   const mi=fromKey(mesK), mm=peek(mesK);
   const existing=mm.lanc.filter(l=>l.meio===meio).map(l=>({l,used:false}));
-  const isCard=!!cartao(meio);const usedRec=new Set();
+  const isCard=!!cartao(meio);const usedRec=new Set();const usedP=new Set();
   const rows=items.map(it=>{
     const rule=applyRule(it.orig);
     const r={...it,desc:rule.desc||it.desc,cat:rule.cat||autoCat(it.orig),status:"novo",on:true,match:null};
     if(it.credit){r.status="credito";r.on=false;return r;}
     if(it.parc&&isCard){
-      const p=S.parcelas.find(p=>p.cartao===meio&&Math.abs(p.valor-it.valor)<0.011&&p.total===it.parc.t);
+      const p=S.parcelas.find(p=>p.cartao===meio&&!usedP.has(p.id)&&Math.abs(p.valor-it.valor)<0.011&&p.total===it.parc.t);if(p)usedP.add(p.id);
       if(p){r.status="parcOk";r.on=false;r.match=p;}else r.status="parcNova";
       return r;
     }
@@ -1381,36 +1381,49 @@ function review(items,meio,mesK){
     return r;
   });
   const ORD={novo:0,parcNova:1,credito:2,ok:3,rec:3,parcOk:4};rows.sort((a,b)=>ORD[a.status]-ORD[b.status]);
-  const fora=existing.filter(e=>!e.used).map(e=>e.l);
+  const fora=existing.filter(e=>!e.used).map(e=>({t:"l",id:e.l.id,desc:e.l.desc,s:dLabel(e.l.data)+" · "+e.l.cat,valor:e.l.valor}))
+    .concat(isCard?S.parcelas.filter(p=>p.cartao===meio&&!usedP.has(p.id)).map(p=>({p,n:mi-fromKey(p.inicio)+1})).filter(x=>x.n>=1&&x.n<=x.p.total)
+      .map(x=>({t:"p",id:x.p.id,desc:x.p.desc,s:`parcela ${x.n} de ${x.p.total}`,valor:x.p.valor})):[]);
+  const completa=!!items.declared;fora.forEach(f=>f.del=completa);
   const forap=isCard?rows.filter(r=>r.on&&!r.parc&&r.data&&mesDaCompra(r.data,meio)!==mi).length:0;
   const tot=rows.reduce((a,r)=>a+(r.credit?-r.valor:r.valor),0);
   const n={novo:0,ok:0,rec:0,parcOk:0,parcNova:0,credito:0};rows.forEach(r=>n[r.status]++);
   const ST={novo:'<span class="chip warn">novo</span>',ok:'<span class="chip ok">já lançado</span>',rec:'<span class="chip ok">recorrente já cadastrado</span>',parcOk:'<span class="chip ok">parcela já cadastrada</span>',parcNova:'<span class="chip warn">parcelamento novo</span>',credito:'<span class="chip">crédito ou estorno</span>'};
   const cats=allCats();
   sheet(`Conferir · ${meioNome(meio)} ${lbl(mi)}`,`<div class="sb" style="padding-bottom:6px">
-      <div class="sumbar num"><div><span>${items.declared?"Total da fatura":"Soma do arquivo"}</span><b>${fmt(items.declared||tot)}</b></div><div><span>Já no app</span><b>${n.ok+n.rec+n.parcOk}</b></div><div><span>Faltando</span><b>${n.novo+n.parcNova}</b></div></div>
+      <div class="sumbar num"><div><span>${items.declared?"Total da fatura":"Soma do arquivo"}</span><b>${fmt(items.declared||tot)}</b></div><div><span>No app depois</span><b id="rvTot">-</b></div><div><span>Faltando</span><b>${n.novo+n.parcNova}</b></div></div>
       ${items.declared&&Math.abs(items.declared-tot)>0.009?`<p class="hint" style="color:var(--warn)">A soma das linhas lidas (${fmt(tot)}) difere do total informado na fatura em ${fmt(Math.abs(items.declared-tot))}. Pode haver uma linha que não consegui ler.</p>`:""}${forap?`<p class="hint" style="color:var(--warn)">${forap} ${forap===1?"compra tem":"compras têm"} data fora do período desta fatura (${esc(meioNome(meio))} fecha dia ${cartao(meio).fecha}). Confira se escolheu o cartão e a fatura certos.</p>`:""}<p class="hint">Os itens marcados serão adicionados. Você pode renomear e trocar a categoria antes. Os nomes ficam guardados para as próximas importações.</p></div>
     <div id="rvL">${rows.map((r,j)=>`${j>0&&(r.status==="ok"||r.status==="rec"||r.status==="parcOk")&&!(rows[j-1].status==="ok"||rows[j-1].status==="rec"||rows[j-1].status==="parcOk")?`<div class="gh" style="padding:14px 16px 4px;font-size:13px;font-weight:600;color:var(--ink-3);border-top:1px solid var(--line)">Já estão no app (${n.ok+n.rec+n.parcOk})</div>`:""}<div class="rv ${r.on?"":"off"}" data-j="${j}"><input type="checkbox" ${r.on?"checked":""} aria-label="Incluir">
       <div class="g"><input data-f="desc" value="${esc(r.desc)}" aria-label="Descrição"><input data-f="valor" class="num" inputmode="decimal" value="${toIn(r.valor)}" aria-label="Valor">
       <select data-f="cat" class="wide" aria-label="Categoria">${cats.map(c=>`<option${c===r.cat?" selected":""}>${esc(c)}</option>`).join("")}${cats.includes(r.cat)?"":`<option selected>${esc(r.cat)}</option>`}</select></div>
       <div class="meta num">${r.data?dLabel(r.data):"sem data"}${r.parc?` · parcela ${r.parc.n} de ${r.parc.t}`:""}${r.desc!==r.orig?` · ${esc(r.orig)}`:""} ${ST[r.status]}${r.match&&r.match.desc&&(r.status==="ok"||r.status==="rec")&&r.match.desc!==r.desc?` <span class="hint">no app: ${esc(r.match.desc)}</span>`:""}</div></div>`).join("")}</div>
-    ${fora.length?`<div class="sec" style="margin:16px 0 0"><div class="sec-h" style="margin:0 16px 6px"><h2>No app, mas não no arquivo</h2><span class="aside num">${fora.length}</span></div>${fora.map(l=>`<div class="it" style="cursor:default"><div class="m"><div class="t">${esc(l.desc)}</div><div class="s">${dLabel(l.data)} · ${esc(l.cat)}</div></div><div class="v num">${fmt(l.valor)}</div></div>`).join("")}<p class="hint" style="margin:6px 16px">Podem ser lançamentos de outra fatura ou que ainda não apareceram no extrato.</p></div>`:""}
+    ${fora.length?`<div class="sec" style="margin:16px 0 0"><div class="sec-h" style="margin:0 16px 6px"><h2>No app, mas não na fatura</h2><button class="link" id="rvAll">Marcar todos</button></div>
+      <p class="hint" style="margin:0 16px 8px">Estão no app nesta fatura do ${esc(meioNome(meio))}, mas não aparecem no arquivo: podem ser duplicados ou compras de outro cartão. <b>Os marcados serão apagados.</b>${completa?"":" Como o arquivo pode ser só uma parte da fatura (print), nada vem marcado: marque o que for para apagar."}</p>
+      <div id="rvF">${fora.map((f,j)=>`<div class="rv ${f.del?"":"off"}" data-f="${j}"><input type="checkbox" ${f.del?"checked":""} aria-label="Apagar"><div class="g"><div><div class="t">${esc(f.desc)}</div><div class="meta">${esc(f.s)}${f.t==="p"?" · apaga o parcelamento inteiro":""}</div></div><div class="num" style="text-align:right;font-weight:600">${fmt(f.valor)}</div></div></div>`).join("")}</div></div>`:""}
     <div class="sb" style="position:sticky;bottom:0;background:var(--surface);border-top:1px solid var(--line)"><button class="btn block" id="rvGo"></button></div>`,(el,close)=>{
-    const upd=()=>{const k=rows.filter(r=>r.on);el.querySelector("#rvGo").textContent=k.length?`Adicionar ${k.length} ${k.length===1?"item":"itens"} (${fmt(k.reduce((a,r)=>a+r.valor,0))})`:"Nada a adicionar";el.querySelector("#rvGo").disabled=!k.length;};
+    const upd=()=>{const k=rows.filter(r=>r.on),d=fora.filter(f=>f.del);const parts=[];if(k.length)parts.push(`Adicionar ${k.length}`);if(d.length)parts.push(`apagar ${d.length}`);
+      el.querySelector("#rvGo").textContent=parts.length?parts.join(" e ").replace(/^a/,"A"):"Nada a mudar";el.querySelector("#rvGo").disabled=!parts.length;
+      const tot=el.querySelector("#rvTot");if(tot){const app=calcFatura();tot.textContent=fmt(app);}};
+    const calcFatura=()=>{const mm2=peek(mesK);let t=mm2.lanc.filter(l=>l.meio===meio&&!fora.some(f=>f.del&&f.t==="l"&&f.id===l.id)).reduce((a,l)=>a+l.valor,0);
+      t+=S.parcelas.filter(p=>p.cartao===meio&&!fora.some(f=>f.del&&f.t==="p"&&f.id===p.id)).reduce((a,p)=>{const n=mi-fromKey(p.inicio)+1;return a+(n>=1&&n<=p.total?p.valor:0);},0);
+      return t+rows.filter(r=>r.on).reduce((a,r)=>a+(r.credit?-r.valor:r.valor),0);};
+    el.querySelectorAll("#rvF .rv").forEach(div=>{const f=fora[+div.dataset.f];div.querySelector("input").onchange=e=>{f.del=e.target.checked;div.classList.toggle("off",!f.del);upd();};});
+    const all=el.querySelector("#rvAll");if(all)all.onclick=()=>{const v=!fora.every(f=>f.del);fora.forEach(f=>f.del=v);el.querySelectorAll("#rvF .rv").forEach(div=>{div.querySelector("input").checked=v;div.classList.toggle("off",!v);});upd();};
     el.querySelectorAll(".rv").forEach(div=>{const r=rows[+div.dataset.j];
       div.querySelector("input[type=checkbox]").onchange=e=>{r.on=e.target.checked;div.classList.toggle("off",!r.on);upd();};
       div.querySelectorAll("[data-f]").forEach(inp=>inp.onchange=()=>{const f=inp.dataset.f;if(f==="valor"){const v=parseNum(inp.value);if(!isNaN(v))r.valor=v;}else r[f]=inp.value.trim();upd();});
     });
     upd();
     el.querySelector("#rvGo").onclick=()=>{
-      let a=0,p=0;
+      let a=0,p=0;const dl=new Set(fora.filter(f=>f.del&&f.t==="l").map(f=>f.id)),dp=new Set(fora.filter(f=>f.del&&f.t==="p").map(f=>f.id));
+      if(dl.size)M(mesK).lanc=M(mesK).lanc.filter(l=>!dl.has(l.id));if(dp.size)S.parcelas=S.parcelas.filter(x=>!dp.has(x.id));
       rows.filter(r=>r.on).forEach(r=>{
         if((r.desc!==r.orig||r.cat!==autoCat(r.orig))&&!GENERIC.test(norm(r.orig)))S.regras[norm(r.orig)]={desc:r.desc,cat:r.cat};
         if(r.parc&&isCard){S.parcelas.push({id:uid(),cartao:meio,desc:r.desc,valor:r.valor,inicio:key(mi-(r.parc.n-1)),total:r.parc.t,cat:r.cat});p++;}
         else{M(mesK).lanc.push({id:uid(),data:r.data||key(mi)+"-01",desc:r.desc,orig:r.orig,valor:r.credit?-r.valor:r.valor,cat:r.cat,meio});a++;}
         if(!S.cats.includes(r.cat))S.cats.push(r.cat);
       });
-      save();close();renderAll();toast([a?`${a} ${a===1?"lançamento":"lançamentos"}`:"",p?`${p} ${p===1?"parcelamento":"parcelamentos"}`:""].filter(Boolean).join(" e ")+" adicionado"+((a+p)>1?"s":""));
+      save();close();renderAll();const del=dl.size+dp.size;toast([a+p?`${a+p} adicionado${a+p>1?"s":""}`:"",del?`${del} apagado${del>1?"s":""}`:""].filter(Boolean).join(", "));
     };
   });
 }
