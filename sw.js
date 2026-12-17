@@ -1,6 +1,6 @@
 // Guarda o app no aparelho para abrir rápido e sem internet.
 // Ao publicar uma versão nova, mude o número abaixo.
-const CACHE = "minhas-financas-v1";
+const CACHE = "minhas-financas-v2";
 const FILES = ["./", "./index.html", "./sync.js", "./firebase-config.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {

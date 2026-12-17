@@ -819,7 +819,7 @@ function save(){
   try{const m=JSON.parse(localStorage.getItem(SYNC)||"{}");m.dirty=true;m.updatedAt=Date.now();localStorage.setItem(SYNC,JSON.stringify(m));}catch(e){}
   try{window.__sync&&window.__sync.push();}catch(e){}
 }
-function curMonth(){const d=new Date();return idx(d.getFullYear(),d.getMonth()+1)+(d.getDate()>8?1:0);}
+function curMonth(){const d=new Date();return idx(d.getFullYear(),d.getMonth()+1);}
 load();
 try{localStorage.setItem(KEY+"-t","1");localStorage.removeItem(KEY+"-t");}catch(e){canStore=false;}
 $("storeWarn").hidden=canStore;
@@ -868,7 +868,7 @@ function calc(i){
 }
 const hasData=k=>{const m=S.meses[k];return m&&(m.lanc.length||m.extras.length||Object.keys(m.pagos||{}).length);};
 function applyRule(orig){
-  const r=S.regras[norm(orig)]; if(r)return r;
+  const nn=norm(orig);const r=GENERIC.test(nn)?null:S.regras[nn]; if(r)return r;
   return {desc:null,cat:autoCat(orig)};
 }
 function autoCat(t){
@@ -878,7 +878,8 @@ function autoCat(t){
   return "Outros / a identificar";
 }
 function sameOrig(l){const n=norm(l.orig),out=[];Object.values(S.meses).forEach(m=>(m.lanc||[]).forEach(x=>{if(x.id!==l.id&&x.orig&&norm(x.orig)===n)out.push(x);}));return out;}
-function learn(l){ if(l.orig){ S.regras[norm(l.orig)]={desc:l.desc,cat:l.cat}; } }
+const GENERIC=/^(mp |fa |exa |pg |pag )?(mercado ?livre|mercadolivre( mercadoli)?|mercadoli|meli|amazon( marketplace| mktplc)?|amazonmktplc|shopee|aliexpress|temu|shein|magalu|pix|ifood|ifd ifood|picpay|paypal)$/;
+function learn(l){ if(l.orig&&!GENERIC.test(norm(l.orig))){ S.regras[norm(l.orig)]={desc:l.desc,cat:l.cat}; } }
 function allCats(){const set=new Set(S.cats||CATS);Object.values(S.meses).forEach(m=>(m.lanc||[]).forEach(l=>l.cat&&set.add(l.cat)));return [...set].sort((a,b)=>a.localeCompare(b,"pt-BR"));}
 
 /* ========= interface: utilidades ========= */
@@ -1047,7 +1048,11 @@ function renderPlan(){
       <div class="row2"><label class="f"><span>Meta de poupança (%)</span><input id="cfMeta" class="num" inputmode="decimal" value="${toPlain(S.metaPct)}"></label>
       <label class="f"><span>Investido em FII</span><input id="cfFii" class="num" inputmode="decimal" value="${toIn(S.fii)}"></label></div></div></div>
     <div class="sec"><div class="sec-h"><h2>Cartões</h2><button class="link" data-act="novoCartao">Adicionar</button></div><div class="box">${S.cartoes.map(c=>`<div class="it" data-act="cartao" data-id="${esc(c.id)}" role="button" tabindex="0"><div class="m"><div class="t">${esc(c.nome)}</div><div class="s">fecha dia ${c.fecha} · vence dia ${c.dia}</div></div></div>`).join("")||`<div class="empty">Nenhum cartão.</div>`}</div>
-    <p class="hint" style="margin:8px 4px">O dia de fechamento define em qual fatura cada compra entra. Confira os do Inter e do Mercado Pago no app de cada um.</p></div>`;
+    <p class="hint" style="margin:8px 4px">O dia de fechamento define em qual fatura cada compra entra. Confira os do Inter e do Mercado Pago no app de cada um.</p></div>
+    <div class="sec"><div class="sec-h"><h2>Nomes memorizados</h2><span class="aside num">${Object.keys(S.regras||{}).length}</span></div><div class="box cardpad">
+      <p class="hint" style="margin:0 0 10px">Quando você renomeia uma compra na importação, o app guarda o nome para as próximas faturas.</p>
+      <button class="btn sec2 block" id="cfRg" ${Object.keys(S.regras||{}).length?"":"disabled"}>Esquecer todos os nomes memorizados</button></div></div>`;
+  $("cfRg").onclick=()=>confirmBox("Esquecer os nomes memorizados?","As próximas importações vão usar o nome que vem na fatura. Os lançamentos que já estão no app não mudam.",()=>{S.regras={};save();renderAll();toast("Nomes esquecidos");},"Esquecer");
   [["cfSal",v=>setSalario(v)],["cfMeta",v=>{S.metaPct=v;}],["cfFii",v=>{S.fii=v;}]].forEach(([id,fn])=>{const e=$(id);e.onchange=()=>{const v=parseNum(e.value);if(isNaN(v))return;fn(v);save();renderAll();toast("Salvo");};});
 }
 function setSalario(v){const k=key(cur);S.salario=S.salario.filter(x=>x.desde!==k);S.salario.push({desde:k,valor:v});}
@@ -1190,7 +1195,11 @@ function formCartao(id){
   sheet(isNew?"Novo cartão":c.nome,`<div class="sb"><label class="f"><span>Nome</span><input id="cN" value="${esc(c.nome)}" maxlength="40"></label>
     <div class="row2"><label class="f"><span>Dia de fechamento</span><input id="cF" class="num" inputmode="numeric" value="${c.fecha}"></label>
     <label class="f"><span>Dia de vencimento</span><input id="cD" class="num" inputmode="numeric" value="${c.dia}"></label></div>
-    <button class="btn" id="cS">Salvar</button></div>`,(el,close)=>{
+    <button class="btn" id="cS">Salvar</button>${isNew?"":`<button class="btn danger" id="cW">Apagar lançamentos e parcelas deste cartão</button>`}</div>`,(el,close)=>{
+    const w=el.querySelector("#cW");
+    if(w)w.onclick=()=>{let nl=0;Object.values(S.meses).forEach(m=>{nl+=(m.lanc||[]).filter(l=>l.meio===c.id).length;});const np=S.parcelas.filter(p=>p.cartao===c.id).length;
+      confirmBox(`Apagar tudo do ${c.nome}?`,`Serão apagados ${nl} lançamentos e ${np} parcelamentos do ${c.nome}, em todos os meses, no PC e no celular. O cartão continua cadastrado para você importar as faturas de novo. Os outros cartões, contas e Pix não mudam.`,()=>{
+        Object.values(S.meses).forEach(m=>{m.lanc=(m.lanc||[]).filter(l=>l.meio!==c.id);});S.parcelas=S.parcelas.filter(p=>p.cartao!==c.id);save();close();renderAll();toast(`${c.nome} zerado`);},"Apagar");};
     el.querySelector("#cS").onclick=()=>{const n=el.querySelector("#cN").value.trim(),f=Math.round(parseNum(el.querySelector("#cF").value)),d=Math.round(parseNum(el.querySelector("#cD").value));
       if(!n||isNaN(f)||isNaN(d)){toast("Confira os campos");return;}Object.assign(c,{nome:n,fecha:Math.min(31,Math.max(1,f)),dia:Math.min(31,Math.max(1,d))});if(isNew)S.cartoes.push(c);save();close();renderAll();toast("Cartão salvo");};
   });
@@ -1231,7 +1240,7 @@ function menuAdd(){
     el.querySelector("#mG").onclick=()=>{close();formLanc(null,null);};
     el.querySelector("#mR").onclick=()=>{close();formRenda(null,null);};
     el.querySelector("#mF").onclick=()=>{close();formFixaPlan(null);};
-    el.querySelector("#mI").onclick=()=>{close();openImport(S.cartoes[0]&&S.cartoes[0].id);};
+    el.querySelector("#mI").onclick=()=>{close();openImport(null);};
   });
 }
 
@@ -1314,10 +1323,15 @@ function parseFatura(lines){
   return out;
 }
 function openImport(cid){
-  let meio=cid||(S.cartoes[0]&&S.cartoes[0].id)||"pix", mesK=key(cur);
+  let meio=cid||"", mesK="";
+  const fatOpts=()=>{const c=cartao(meio);let o=`<option value="" selected disabled>${c?"Escolha a fatura":"Escolha o cartão antes"}</option>`;
+    if(c){const hoje=new Date();const h0=new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate());for(let i=cur+3;i>=cur-12;i--){const y=Math.floor(i/12),m=i%12+1;const venc=new Date(y,m-1,Math.min(c.dia,28));
+      o+=`<option value="${key(i)}">Vence ${String(c.dia).padStart(2,"0")}/${String(m).padStart(2,"0")}/${String(y).slice(2)}${venc<h0?"":" (aberta)"}</option>`;}}
+    return o;};
   sheet("Importar fatura",`<div class="sb">
-    <div class="row2"><label class="f"><span>De onde</span><select id="iM">${meioOptions(meio)}</select></label>
-    <label class="f"><span>Fatura de</span><select id="iK">${monthOpts(mesK,cur-12,cur+3)}</select></label></div>
+    <label class="f"><span>Cartão</span><select id="iM"><option value="" ${meio?"":"selected"} disabled>Escolha o cartão</option>${S.cartoes.map(c=>`<option value="${esc(c.id)}"${meio===c.id?" selected":""}>${esc(c.nome)}</option>`).join("")}</select></label>
+    <p class="hint" style="margin-top:-6px">Cartão que não está na lista: cadastre em Planejar > Renda e cartões.</p>
+    <label class="f"><span>Fatura</span><select id="iK">${fatOpts()}</select></label>
     <label class="drop" id="iDrop" tabindex="0"><b>Escolher PDF ou print da fatura</b><br><span class="hint">O arquivo é lido aqui mesmo, sem internet, e não fica guardado.</span>
       <input type="file" id="iF" accept="application/pdf,image/*" hidden></label>
     <details><summary class="hint" style="cursor:pointer">Ou cole o texto da fatura</summary>
@@ -1325,10 +1339,12 @@ function openImport(cid){
       <button class="btn sec2 block" id="iTb" style="margin-top:10px">Ler texto colado</button></details>
     <div id="iP" hidden><p class="hint" id="iPt">Lendo…</p><div class="progress"><i id="iPb"></i></div></div>
   </div>`,(el)=>{
-    el.querySelector("#iM").onchange=e=>meio=e.target.value;
+    el.querySelector("#iM").onchange=e=>{meio=e.target.value;mesK="";el.querySelector("#iK").innerHTML=fatOpts();};
     el.querySelector("#iK").onchange=e=>mesK=e.target.value;
+    const pronto=()=>{if(meio&&mesK)return true;toast(meio?"Escolha a fatura primeiro":"Escolha o cartão primeiro");return false;};
+    el.querySelector("#iDrop").addEventListener("click",e=>{if(!pronto())e.preventDefault();});
     const prog=(t,p)=>{el.querySelector("#iP").hidden=false;el.querySelector("#iPt").textContent=t;el.querySelector("#iPb").style.width=Math.round((p||0)*100)+"%";};
-    el.querySelector("#iDrop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();el.querySelector("#iF").click();}};
+    el.querySelector("#iDrop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();if(pronto())el.querySelector("#iF").click();}};
     el.querySelector("#iF").onchange=async e=>{
       const f=e.target.files[0];if(!f)return;
       try{
@@ -1339,7 +1355,7 @@ function openImport(cid){
         review(parseFatura(lines),meio,mesK);
       }catch(err){prog("Não consegui ler esse arquivo. Tente outro formato ou cole o texto.",0);console.error(err);}
     };
-    el.querySelector("#iTb").onclick=()=>{const t=el.querySelector("#iT").value;if(!t.trim())return;review(parseFatura(t.split("\n")),meio,mesK);};
+    el.querySelector("#iTb").onclick=()=>{const t=el.querySelector("#iT").value;if(!t.trim()||!pronto())return;review(parseFatura(t.split("\n")),meio,mesK);};
   });
 }
 function review(items,meio,mesK){
@@ -1356,20 +1372,24 @@ function review(items,meio,mesK){
       if(p){r.status="parcOk";r.on=false;r.match=p;}else r.status="parcNova";
       return r;
     }
-    let best=null;existing.forEach(e=>{if(e.used)return;if(Math.abs(e.l.valor-it.valor)<0.011){if(!best||(e.l.data===it.data&&best.l.data!==it.data))best=e;}});
+    const dd=(a,b)=>(a&&b)?Math.abs(Date.parse(a)-Date.parse(b))/864e5:99;
+    const tk=s=>new Set(norm(s).split(" ").filter(w=>w.length>=4));
+    const near=e=>{if(dd(e.l.data,it.data)<=3)return true;const A=tk((e.l.orig||"")+" "+e.l.desc),B=tk(it.orig);for(const w of B)if(A.has(w))return dd(e.l.data,it.data)<=40;return false;};
+    let best=null;existing.forEach(e=>{if(e.used)return;if(Math.abs(e.l.valor-it.valor)<0.011&&near(e)){if(!best||dd(e.l.data,it.data)<dd(best.l.data,it.data))best=e;}});
     if(best){best.used=true;r.status="ok";r.on=false;r.match=best.l;}
     else{const rf=S.fixas.find(f=>f.meio===meio&&fixaAtiva(f,mi)&&!usedRec.has(f.id)&&Math.abs(fixaVal(f,mi)-it.valor)<0.011);if(rf){usedRec.add(rf.id);r.status="rec";r.on=false;r.match={desc:rf.nome};}}
     return r;
   });
   const ORD={novo:0,parcNova:1,credito:2,ok:3,rec:3,parcOk:4};rows.sort((a,b)=>ORD[a.status]-ORD[b.status]);
   const fora=existing.filter(e=>!e.used).map(e=>e.l);
+  const forap=isCard?rows.filter(r=>r.on&&!r.parc&&r.data&&mesDaCompra(r.data,meio)!==mi).length:0;
   const tot=rows.reduce((a,r)=>a+(r.credit?-r.valor:r.valor),0);
   const n={novo:0,ok:0,rec:0,parcOk:0,parcNova:0,credito:0};rows.forEach(r=>n[r.status]++);
   const ST={novo:'<span class="chip warn">novo</span>',ok:'<span class="chip ok">já lançado</span>',rec:'<span class="chip ok">recorrente já cadastrado</span>',parcOk:'<span class="chip ok">parcela já cadastrada</span>',parcNova:'<span class="chip warn">parcelamento novo</span>',credito:'<span class="chip">crédito ou estorno</span>'};
   const cats=allCats();
   sheet(`Conferir · ${meioNome(meio)} ${lbl(mi)}`,`<div class="sb" style="padding-bottom:6px">
       <div class="sumbar num"><div><span>${items.declared?"Total da fatura":"Soma do arquivo"}</span><b>${fmt(items.declared||tot)}</b></div><div><span>Já no app</span><b>${n.ok+n.rec+n.parcOk}</b></div><div><span>Faltando</span><b>${n.novo+n.parcNova}</b></div></div>
-      ${items.declared&&Math.abs(items.declared-tot)>0.009?`<p class="hint" style="color:var(--warn)">A soma das linhas lidas (${fmt(tot)}) difere do total informado na fatura em ${fmt(Math.abs(items.declared-tot))}. Pode haver uma linha que não consegui ler.</p>`:""}<p class="hint">Os itens marcados serão adicionados. Você pode renomear e trocar a categoria antes. Os nomes ficam guardados para as próximas importações.</p></div>
+      ${items.declared&&Math.abs(items.declared-tot)>0.009?`<p class="hint" style="color:var(--warn)">A soma das linhas lidas (${fmt(tot)}) difere do total informado na fatura em ${fmt(Math.abs(items.declared-tot))}. Pode haver uma linha que não consegui ler.</p>`:""}${forap?`<p class="hint" style="color:var(--warn)">${forap} ${forap===1?"compra tem":"compras têm"} data fora do período desta fatura (${esc(meioNome(meio))} fecha dia ${cartao(meio).fecha}). Confira se escolheu o cartão e a fatura certos.</p>`:""}<p class="hint">Os itens marcados serão adicionados. Você pode renomear e trocar a categoria antes. Os nomes ficam guardados para as próximas importações.</p></div>
     <div id="rvL">${rows.map((r,j)=>`${j>0&&(r.status==="ok"||r.status==="rec"||r.status==="parcOk")&&!(rows[j-1].status==="ok"||rows[j-1].status==="rec"||rows[j-1].status==="parcOk")?`<div class="gh" style="padding:14px 16px 4px;font-size:13px;font-weight:600;color:var(--ink-3);border-top:1px solid var(--line)">Já estão no app (${n.ok+n.rec+n.parcOk})</div>`:""}<div class="rv ${r.on?"":"off"}" data-j="${j}"><input type="checkbox" ${r.on?"checked":""} aria-label="Incluir">
       <div class="g"><input data-f="desc" value="${esc(r.desc)}" aria-label="Descrição"><input data-f="valor" class="num" inputmode="decimal" value="${toIn(r.valor)}" aria-label="Valor">
       <select data-f="cat" class="wide" aria-label="Categoria">${cats.map(c=>`<option${c===r.cat?" selected":""}>${esc(c)}</option>`).join("")}${cats.includes(r.cat)?"":`<option selected>${esc(r.cat)}</option>`}</select></div>
@@ -1385,7 +1405,7 @@ function review(items,meio,mesK){
     el.querySelector("#rvGo").onclick=()=>{
       let a=0,p=0;
       rows.filter(r=>r.on).forEach(r=>{
-        if(r.desc!==r.orig||r.cat!==autoCat(r.orig))S.regras[norm(r.orig)]={desc:r.desc,cat:r.cat};
+        if((r.desc!==r.orig||r.cat!==autoCat(r.orig))&&!GENERIC.test(norm(r.orig)))S.regras[norm(r.orig)]={desc:r.desc,cat:r.cat};
         if(r.parc&&isCard){S.parcelas.push({id:uid(),cartao:meio,desc:r.desc,valor:r.valor,inicio:key(mi-(r.parc.n-1)),total:r.parc.t,cat:r.cat});p++;}
         else{M(mesK).lanc.push({id:uid(),data:r.data||key(mi)+"-01",desc:r.desc,orig:r.orig,valor:r.credit?-r.valor:r.valor,cat:r.cat,meio});a++;}
         if(!S.cats.includes(r.cat))S.cats.push(r.cat);
