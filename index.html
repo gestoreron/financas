@@ -838,13 +838,18 @@ const parcAtivas=(i,c)=>S.parcelas.filter(p=>(!c||p.cartao===c)&&parcNo(p,i)>=1&
 const cartao=id=>S.cartoes.find(c=>c.id===id);
 const meioNome=m=>{const c=cartao(m);return c?c.nome:({pix:"Pix",debito:"Débito",dinheiro:"Dinheiro"}[m]||m);};
 const MEIOS_X=[["pix","Pix"],["debito","Débito"],["dinheiro","Dinheiro"]];
+function closeDate(c,k){
+  const f=c.fechas&&c.fechas[key(k)];if(f)return f;
+  const fecha=+c.fecha||Math.max(1,c.dia-7);const ci=k-(+c.dia>fecha?0:1);
+  const y=Math.floor(ci/12),m=ci%12+1,last=new Date(y,m,0).getDate();
+  return y+"-"+String(m).padStart(2,"0")+"-"+String(Math.min(fecha,last)).padStart(2,"0");
+}
 function mesDaCompra(iso,meio){
   const p=dParts(iso); if(!p.y)return cur;
   const c=cartao(meio);
   if(!c)return cur;
-  const fecha=+c.fecha||Math.max(1,c.dia-7);
-  let close=idx(p.y,p.m)+(p.d>fecha?1:0);
-  return close+(+c.dia>fecha?0:1);
+  const d=p.y+"-"+String(p.m).padStart(2,"0")+"-"+String(p.d).padStart(2,"0");
+  const base=idx(p.y,p.m);for(let k=base-1;k<=base+3;k++){if(d<=closeDate(c,k))return k;}return base+3;
 }
 function calc(i){
   const k=key(i), m=peek(k);
@@ -1048,7 +1053,7 @@ function renderPlan(){
       <div class="row2"><label class="f"><span>Meta de poupança (%)</span><input id="cfMeta" class="num" inputmode="decimal" value="${toPlain(S.metaPct)}"></label>
       <label class="f"><span>Investido em FII</span><input id="cfFii" class="num" inputmode="decimal" value="${toIn(S.fii)}"></label></div></div></div>
     <div class="sec"><div class="sec-h"><h2>Cartões</h2><button class="link" data-act="novoCartao">Adicionar</button></div><div class="box">${S.cartoes.map(c=>`<div class="it" data-act="cartao" data-id="${esc(c.id)}" role="button" tabindex="0"><div class="m"><div class="t">${esc(c.nome)}</div><div class="s">fecha dia ${c.fecha} · vence dia ${c.dia}</div></div></div>`).join("")||`<div class="empty">Nenhum cartão.</div>`}</div>
-    <p class="hint" style="margin:8px 4px">O dia de fechamento define em qual fatura cada compra entra. Confira os do Inter e do Mercado Pago no app de cada um.</p></div>
+    <p class="hint" style="margin:8px 4px">O fechamento e o vencimento são atualizados sozinhos a cada fatura importada. Só servem para as compras que você lança à mão antes da fatura chegar.</p></div>
     <div class="sec"><div class="sec-h"><h2>Nomes memorizados</h2><span class="aside num">${Object.keys(S.regras||{}).length}</span></div><div class="box cardpad">
       <p class="hint" style="margin:0 0 10px">Quando você renomeia uma compra na importação, o app guarda o nome para as próximas faturas.</p>
       <button class="btn sec2 block" id="cfRg" ${Object.keys(S.regras||{}).length?"":"disabled"}>Esquecer todos os nomes memorizados</button></div></div>`;
@@ -1257,9 +1262,9 @@ async function pdfLines(buf,onP){
   for(let p=1;p<=doc.numPages;p++){
     onP&&onP(p/doc.numPages);
     const tc=await (await doc.getPage(p)).getTextContent();
-    const rows={};
-    tc.items.forEach(it=>{if(!it.str||!it.str.trim())return;const y=Math.round(it.transform[5]/3);(rows[y]=rows[y]||[]).push({x:it.transform[4],s:it.str});});
-    Object.keys(rows).map(Number).sort((a,b)=>b-a).forEach(y=>lines.push(rows[y].sort((a,b)=>a.x-b.x).map(r=>r.s).join(" ").replace(/\s+/g," ").trim()));
+    const its=tc.items.filter(it=>it.str&&it.str.trim()).map(it=>({x:it.transform[4],y:it.transform[5],s:it.str})).sort((a,b)=>b.y-a.y);const rs=[];
+    its.forEach(it=>{let r=rs.find(r=>Math.abs(r.y-it.y)<=2);if(!r){r={y:it.y,a:[]};rs.push(r);}r.a.push(it);});
+    rs.sort((a,b)=>b.y-a.y).forEach(r=>lines.push(r.a.sort((a,b)=>a.x-b.x).map(q=>q.s).join(" ").replace(/\s+/g," ").trim()));
   }
   return lines;
 }
@@ -1270,14 +1275,24 @@ async function ocrLines(file,onP){
     return window.Tesseract.createWorker("por",1,{workerPath:blobJS(shim,lib("tesscore"),"\n",lib("tessworker")),langPath:"https://offline.invalid",workerBlobURL:false,cacheMethod:"none",gzip:true,logger:m=>{if(m.status==="recognizing text")onP&&onP(m.progress);}});
   })();
   const w=await ocrReady;
-  const r=await w.recognize(file);
+  let src=file;
+  try{const bmp=await createImageBitmap(file);const sc=Math.min(4,Math.max(1,1400/bmp.width));
+    const cv=document.createElement("canvas");cv.width=Math.round(bmp.width*sc);cv.height=Math.round(bmp.height*sc);
+    const cx=cv.getContext("2d");cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality="high";cx.filter="grayscale(1) contrast(1.35)";cx.drawImage(bmp,0,0,cv.width,cv.height);src=cv;}catch(e){}
+  const r=await w.recognize(src);
   return r.data.text.split("\n");
 }
 const MESRE="janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez";
 function yearFor(m){const t=new Date();let y=t.getFullYear();if(m>t.getMonth()+2)y--;return y;}
 function mesNum(s){s=norm(s).slice(0,3);return ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"].indexOf(s)+1;}
+function lev(a,b){const d=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let p=d[0];d[0]=i;for(let j=1;j<=b.length;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t;}}return d[b.length];}
+const MESES=["janeiro","fevereiro","marco","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+function fuzzyHead(l){const m=l.match(/^(\d{1,2})\s+[a-z]{1,2}\s+([a-zçà-ú]{3,11})\s*$/i);if(!m||+m[1]<1||+m[1]>31)return null;const w=norm(m[2]);let best=0,bd=9;MESES.forEach((n,i)=>{const dd=lev(w,n);if(dd<bd){bd=dd;best=i+1;}});return bd<=3?{d:+m[1],m:best}:null;}
+function fuzzyParc(l){const m=l.match(/\b[pf]a[a-zà-ú]{4,7}\b\s*(.+)$/i);if(!m)return null;const rest=m[1].replace(/\$/g,"3");const nums=rest.match(/\d+/g);if(!nums||nums.length<2)return null;
+  const t=+nums[nums.length-1];let n=+nums[0];if(n>t)n=+nums[0][0];return n>=1&&n<=t&&t>=2&&t<=48?{n,t}:null;}
 function parseFatura(lines){
-  const AMT=/(-\s*)?(?:R\$\s*)?(-?\d{1,3}(?:\.\d{3})*,\d{2})\b/g;
+  lines=lines.map(x=>String(x).replace(/\bR[S5s]\s?(?=\d)/g,"R$ "));let since=0,hidden=0;
+  const AMT=/(-\s*)?(?:R\$\s*)?(?<![\d.,])(-?\d{1,3}(?:\.\d{3})*,\d{2})\b(?!%)/g;
   const SKIP=/saldo anterior|pagto|pagamento (efetuado|recebido|antecipado)|total (da|para|de|a pagar)|^total\b|limite|encargos|juros rotativo|melhor dia|^vencimento|fatura anterior/i;
   const out=[];let curDate=null,pend="",last=null;
   const clean=t=>t.replace(/\b(BRL|USD|EUR)\b/g," ").replace(/R\$/g," ").replace(/\s+/g," ")
@@ -1288,12 +1303,21 @@ function parseFatura(lines){
   const hasDated=lines.some(l=>/^\s*\d{2}\/\d{2}\b/.test(String(l))&&AMT.test(String(l)));AMT.lastIndex=0;let declared=null;
   lines.forEach(raw=>{
     let l=String(raw).replace(/\s+/g," ").trim();if(!l)return;
+    if(/^\d{2}\/\d{2}\b/.test(l)){const re=/(?<![\d.,])-?\d{1,3}(?:\.\d{3})*,\d{2}\b(?!%)/g;let m,cutAt=-1;
+      while((m=re.exec(l))){const end=m.index+m[0].length;const tk=l.slice(end).trim().split(" ");const nx=tk[0]||"";if(!nx)break;
+        if(nx==="-"){if(tk[1]&&/^-?[\d.,]+$/.test(tk[1]))continue;cutAt=l.indexOf("-",end)+1;break;}
+        if(/^(BRL|USD|EUR|R\$|US\$)$/i.test(nx)||/^-?[\d.,]+$/.test(nx))continue;cutAt=end;break;}
+      if(cutAt>0)l=l.slice(0,cutAt).trim();}
     const dh=l.match(new RegExp("^(\\d{1,2})\\s+de\\s+("+MESRE+")\\b","i"));
     if(dh&&!l.match(AMT)){const mo=mesNum(dh[2]);curDate={d:+dh[1],m:mo,y:yearFor(mo)};pend="";return;}
+    const fh=!l.match(AMT)&&fuzzyHead(l);if(fh){curDate={d:fh.d,m:fh.m,y:yearFor(fh.m)};pend="";since=9;return;}
     const pc=l.match(/parcela\s*(\d{1,2})\s*(?:de|\/)\s*(\d{1,2})/i);
-    const ams=[...l.matchAll(AMT)];
+    const ams=[...l.matchAll(AMT)];const l0=l;
     if(!ams.length){
-      if(pc&&last&&!last.parc){last.parc={n:+pc[1],t:+pc[2]};return;}
+      const pq=pc?{n:+pc[1],t:+pc[2]}:fuzzyParc(l);
+      if(pq&&last&&!last.parc&&since===0){last.parc=pq;since++;return;}
+      if(pq&&last&&since>0&&!pc)hidden++;
+      since++;
       if(SKIP.test(l)){pend="";return;}
       const c=clean(l);
       if(last&&last.wrap&&c){let cc=c;const wp=cc.match(/\b(\d{1,2})\/(\d{1,2})\s*$/);if(wp&&!last.parc&&+wp[1]<=+wp[2]&&+wp[2]>1&&+wp[2]<=48){last.parc={n:+wp[1],t:+wp[2]};cc=cc.replace(/\b\d{1,2}\/\d{1,2}\s*$/,"").trim();}last.desc=(last.desc+" "+cc).trim();last.orig=last.desc;last.wrap=false;return;}
@@ -1305,21 +1329,30 @@ function parseFatura(lines){
     if(dm){const mo=+dm[2];let y=dm[3]?+dm[3]:yearFor(mo);if(y<100)y+=2000;date={d:+dm[1],m:mo,y};l=l.slice(dm[0].length).trim();}
     else if(curDate)date=curDate;
     else if(hasDated){pend="";return;}
-    const z=ams[ams.length-1];let v=parseNum(z[2]);const neg=!!z[1]||v<0;v=Math.abs(v);
+    const z=ams[ams.length-1];let v=parseNum(z[2]);const neg=!!z[1]||v<0||/^\s*-/.test(l0.slice(z.index+z[0].length));v=Math.abs(v);
     if(v===0)return;
     const cut=l.search(/\b(BRL|USD|EUR)\b|R\$|-?\s*\d{1,3}(?:\.\d{3})*,\d{2}/);
     let desc=(cut>=0?l.slice(0,cut):l);
-    let parc=null;const pm=desc.match(/\b(\d{1,2})\/(\d{1,2})\s*$/)||(pc&&[null,pc[1],pc[2]]);
+    let parc=null;let pm=desc.match(/\b(\d{1,2})\/(\d{1,2})\s*$/)||(pc&&[null,pc[1],pc[2]]);
+    if(!pm){const mm=[...desc.matchAll(/(\d{1,2})\/(\d{1,2})(?=\s|$)/g)].filter(x=>(x.index===0||!/[\d\/]/.test(desc[x.index-1]))&&+x[1]>=1&&+x[1]<=+x[2]&&+x[2]>1&&+x[2]<=48).pop();
+      if(mm){pm=mm;desc=desc.slice(0,mm.index)+" "+desc.slice(mm.index+mm[0].length);}}
     if(pm&&+pm[1]>=1&&+pm[1]<=+pm[2]&&+pm[2]<=48&&+pm[2]>1){parc={n:+pm[1],t:+pm[2]};desc=desc.replace(/\b\d{1,2}\/\d{1,2}\s*$/,"");}
     if(pc)desc=desc.replace(/parcela\s*\d{1,2}\s*(de|\/)\s*\d{1,2}/i,"");
-    desc=clean(desc);let wrap=false;
+    desc=clean(desc).replace(/^(?:\S*[=<>|!«»]\S*\s+|\S\s+)+(?=\S{3})/,"");let wrap=false;
     if(!desc){if(pend&&dm){desc=pend;wrap=true;}else{pend="";return;}}
     const credit=negIsExpense?!neg:neg;
     const it={data:date?`${date.y}-${String(date.m).padStart(2,"0")}-${String(date.d).padStart(2,"0")}`:"",orig:desc,desc,valor:v,credit,parc,wrap};
-    out.push(it);last=it;pend="";
+    out.push(it);last=it;pend="";since=0;
   });
   out.forEach(o=>delete o.wrap);
   out.declared=declared;
+  const vv=lines.map(String).join(" ").replace(/\s+/g," ").match(/vencimento\s*:?\s*(\d{2})\/(\d{2})\/(\d{4})/i);if(vv)out.venc={d:+vv[1],m:+vv[2],y:+vv[3],hard:true};
+  const all=lines.map(String).join(" ").replace(/\s+/g," ");
+  if(!out.venc){const vp=all.match(/ence\s*em\s*(\d{1,2})\W{0,3}([a-zç]{3})/i);if(vp&&mesNum(vp[2])>0){const mo=mesNum(vp[2]);out.venc={d:+vp[1],m:mo,y:yearFor(mo)};}}
+  const cm=all.match(/fechamento[^0-9]{0,60}?(\d{2})\/(\d{2})\/(\d{4})/i);
+  if(cm)out.close={iso:cm[3]+"-"+cm[2]+"-"+cm[1],next:/pr[oó]xima/i.test(cm[0])};
+  else{const cp=all.match(/fecha\s*(?:em|dia)?\s*(\d{1,2})\W{0,3}([a-zç]{3})\b/i);if(cp&&mesNum(cp[2])>0){const mo=mesNum(cp[2]);out.close={iso:yearFor(mo)+"-"+String(mo).padStart(2,"0")+"-"+String(+cp[1]).padStart(2,"0"),next:false};}}
+  out.hidden=hidden;
   return out;
 }
 function openImport(cid){
@@ -1332,8 +1365,8 @@ function openImport(cid){
     <label class="f"><span>Cartão</span><select id="iM"><option value="" ${meio?"":"selected"} disabled>Escolha o cartão</option>${S.cartoes.map(c=>`<option value="${esc(c.id)}"${meio===c.id?" selected":""}>${esc(c.nome)}</option>`).join("")}</select></label>
     <p class="hint" style="margin-top:-6px">Cartão que não está na lista: cadastre em Planejar > Renda e cartões.</p>
     <label class="f"><span>Fatura</span><select id="iK">${fatOpts()}</select></label>
-    <label class="drop" id="iDrop" tabindex="0"><b>Escolher PDF ou print da fatura</b><br><span class="hint">O arquivo é lido aqui mesmo, sem internet, e não fica guardado.</span>
-      <input type="file" id="iF" accept="application/pdf,image/*" hidden></label>
+    <label class="drop" id="iDrop" tabindex="0"><b>Escolher PDF ou prints da fatura</b><br><span class="hint">Fatura comprida: tire vários prints rolando a tela e escolha todos de uma vez.</span><br><span class="hint">O arquivo é lido aqui mesmo, sem internet, e não fica guardado.</span>
+      <input type="file" id="iF" accept="application/pdf,image/*" multiple hidden></label>
     <details><summary class="hint" style="cursor:pointer">Ou cole o texto da fatura</summary>
       <div class="f" style="margin-top:10px"><textarea id="iT" placeholder="Cole aqui as linhas copiadas do app ou do PDF"></textarea></div>
       <button class="btn sec2 block" id="iTb" style="margin-top:10px">Ler texto colado</button></details>
@@ -1346,17 +1379,31 @@ function openImport(cid){
     const prog=(t,p)=>{el.querySelector("#iP").hidden=false;el.querySelector("#iPt").textContent=t;el.querySelector("#iPb").style.width=Math.round((p||0)*100)+"%";};
     el.querySelector("#iDrop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();if(pronto())el.querySelector("#iF").click();}};
     el.querySelector("#iF").onchange=async e=>{
-      const f=e.target.files[0];if(!f)return;
+      const fl=[...e.target.files];if(!fl.length)return;
       try{
-        let lines;
-        if(f.type==="application/pdf"||/\.pdf$/i.test(f.name)){prog("Lendo o PDF…",.1);lines=await pdfLines(new Uint8Array(await f.arrayBuffer()),p=>prog("Lendo o PDF…",p));}
-        else{prog("Preparando a leitura da imagem (a primeira vez demora alguns segundos)…",.05);lines=await ocrLines(f,p=>prog("Lendo a imagem…",p));}
+        const groups=[];
+        for(let i=0;i<fl.length;i++){const f=fl[i];const tg=fl.length>1?` (${i+1} de ${fl.length})`:"";
+          if(f.type==="application/pdf"||/\.pdf$/i.test(f.name)){prog("Lendo o PDF"+tg+"…",.1);groups.push(await pdfLines(new Uint8Array(await f.arrayBuffer()),p=>prog("Lendo o PDF"+tg+"…",p)));}
+          else{prog("Preparando a leitura da imagem"+tg+"…",.05);groups.push(await ocrLines(f,p=>prog("Lendo a imagem"+tg+"…",p)));}}
         e.target.value="";
-        review(parseFatura(lines),meio,mesK);
+        review(parseMulti(groups),meio,mesK);
       }catch(err){prog("Não consegui ler esse arquivo. Tente outro formato ou cole o texto.",0);console.error(err);}
     };
     el.querySelector("#iTb").onclick=()=>{const t=el.querySelector("#iT").value;if(!t.trim()||!pronto())return;review(parseFatura(t.split("\n")),meio,mesK);};
   });
+}
+function parseMulti(groups){
+  if(groups.length===1)return parseFatura(groups[0]);
+  let acc=[];const counts=[];groups.forEach(g=>{acc=acc.concat(g);counts.push(parseFatura(acc).length);});
+  const all=parseFatura(acc);const sig=it=>it.valor.toFixed(2)+"|"+(it.credit?1:0);
+  const segs=[];let s0=0;counts.forEach(n=>{segs.push(all.slice(s0,n));s0=n;});
+  const out=[...segs[0]];
+  for(let g=1;g<segs.length;g++){const B=segs[g];let k=Math.min(out.length,B.length);
+    for(;k>0;k--){let ok=true;for(let i=0;i<k;i++){if(sig(out[out.length-k+i])!==sig(B[i])){ok=false;break;}}if(ok)break;}
+    for(let i=0;i<k;i++){const a=out[out.length-k+i],b=B[i];if(!a.parc&&b.parc)a.parc=b.parc;}
+    out.push(...B.slice(k));}
+  ["declared","venc","close"].forEach(k=>{if(all[k])out[k]=all[k];});out.hidden=0;out.multi=groups.length;
+  return out;
 }
 function review(items,meio,mesK){
   if(!items.length){toast("Nenhum lançamento encontrado no arquivo");return;}
@@ -1366,7 +1413,7 @@ function review(items,meio,mesK){
   const rows=items.map(it=>{
     const rule=applyRule(it.orig);
     const r={...it,desc:rule.desc||it.desc,cat:rule.cat||autoCat(it.orig),status:"novo",on:true,match:null};
-    if(it.credit){r.status="credito";r.on=false;return r;}
+    const sv=it.credit?-it.valor:it.valor;
     if(it.parc&&isCard){
       const p=S.parcelas.find(p=>p.cartao===meio&&!usedP.has(p.id)&&Math.abs(p.valor-it.valor)<0.011&&p.total===it.parc.t);if(p)usedP.add(p.id);
       if(p){r.status="parcOk";r.on=false;r.match=p;}else r.status="parcNova";
@@ -1375,9 +1422,10 @@ function review(items,meio,mesK){
     const dd=(a,b)=>(a&&b)?Math.abs(Date.parse(a)-Date.parse(b))/864e5:99;
     const tk=s=>new Set(norm(s).split(" ").filter(w=>w.length>=4));
     const near=e=>{if(dd(e.l.data,it.data)<=3)return true;const A=tk((e.l.orig||"")+" "+e.l.desc),B=tk(it.orig);for(const w of B)if(A.has(w))return dd(e.l.data,it.data)<=40;return false;};
-    let best=null;existing.forEach(e=>{if(e.used)return;if(Math.abs(e.l.valor-it.valor)<0.011&&near(e)){if(!best||dd(e.l.data,it.data)<dd(best.l.data,it.data))best=e;}});
+    let best=null;existing.forEach(e=>{if(e.used)return;if(Math.abs(e.l.valor-sv)<0.011&&near(e)){if(!best||dd(e.l.data,it.data)<dd(best.l.data,it.data))best=e;}});
     if(best){best.used=true;r.status="ok";r.on=false;r.match=best.l;}
-    else{const rf=S.fixas.find(f=>f.meio===meio&&fixaAtiva(f,mi)&&!usedRec.has(f.id)&&Math.abs(fixaVal(f,mi)-it.valor)<0.011);if(rf){usedRec.add(rf.id);r.status="rec";r.on=false;r.match={desc:rf.nome};}}
+    else if(!it.credit){const rf=S.fixas.find(f=>f.meio===meio&&fixaAtiva(f,mi)&&!usedRec.has(f.id)&&Math.abs(fixaVal(f,mi)-it.valor)<0.011);if(rf){usedRec.add(rf.id);r.status="rec";r.on=false;r.match={desc:rf.nome};}}
+    if(it.credit&&r.status==="novo")r.status="credito";
     return r;
   });
   const ORD={novo:0,parcNova:1,credito:2,ok:3,rec:3,parcOk:4};rows.sort((a,b)=>ORD[a.status]-ORD[b.status]);
@@ -1385,6 +1433,8 @@ function review(items,meio,mesK){
     .concat(isCard?S.parcelas.filter(p=>p.cartao===meio&&!usedP.has(p.id)).map(p=>({p,n:mi-fromKey(p.inicio)+1})).filter(x=>x.n>=1&&x.n<=x.p.total)
       .map(x=>({t:"p",id:x.p.id,desc:x.p.desc,s:`parcela ${x.n} de ${x.p.total}`,valor:x.p.valor})):[]);
   const completa=!!items.declared;fora.forEach(f=>f.del=completa);
+  const vencLbl=k=>{const c=cartao(meio);const [y,m]=k.split("-");return `${String(c.dia).padStart(2,"0")}/${m}/${y.slice(2)}`;};
+  const sugK=(()=>{if(!isCard)return null;if(items.venc)return key(idx(items.venc.y,items.venc.m));const cnt={};rows.forEach(r=>{if(!r.parc&&r.data){const k=key(mesDaCompra(r.data,meio));cnt[k]=(cnt[k]||0)+1;}});let b=null;for(const k in cnt)if(!b||cnt[k]>cnt[b])b=k;return b;})();
   const forap=isCard?rows.filter(r=>r.on&&!r.parc&&r.data&&mesDaCompra(r.data,meio)!==mi).length:0;
   const tot=rows.reduce((a,r)=>a+(r.credit?-r.valor:r.valor),0);
   const n={novo:0,ok:0,rec:0,parcOk:0,parcNova:0,credito:0};rows.forEach(r=>n[r.status]++);
@@ -1392,7 +1442,7 @@ function review(items,meio,mesK){
   const cats=allCats();
   sheet(`Conferir · ${meioNome(meio)} ${lbl(mi)}`,`<div class="sb" style="padding-bottom:6px">
       <div class="sumbar num"><div><span>${items.declared?"Total da fatura":"Soma do arquivo"}</span><b>${fmt(items.declared||tot)}</b></div><div><span>No app depois</span><b id="rvTot">-</b></div><div><span>Faltando</span><b>${n.novo+n.parcNova}</b></div></div>
-      ${items.declared&&Math.abs(items.declared-tot)>0.009?`<p class="hint" style="color:var(--warn)">A soma das linhas lidas (${fmt(tot)}) difere do total informado na fatura em ${fmt(Math.abs(items.declared-tot))}. Pode haver uma linha que não consegui ler.</p>`:""}${forap?`<p class="hint" style="color:var(--warn)">${forap} ${forap===1?"compra tem":"compras têm"} data fora do período desta fatura (${esc(meioNome(meio))} fecha dia ${cartao(meio).fecha}). Confira se escolheu o cartão e a fatura certos.</p>`:""}<p class="hint">Os itens marcados serão adicionados. Você pode renomear e trocar a categoria antes. Os nomes ficam guardados para as próximas importações.</p></div>
+      ${items.declared&&Math.abs(items.declared-tot)>0.009?`<p class="hint" style="color:var(--warn)">A soma das linhas lidas (${fmt(tot)}) difere do total informado na fatura em ${fmt(Math.abs(items.declared-tot))}. Pode haver uma linha que não consegui ler.</p>`:""}${items.hidden?`<p class="hint" style="color:var(--bad);font-weight:600">O print tem ${items.hidden===1?"uma compra escondida":items.hidden+" compras escondidas"} atrás de outra (aparece "Parcela" sem valor). Tire outro print com ela visível e importe os dois prints juntos.</p>`:""}${sugK&&sugK!==mesK?`<p class="hint" style="color:var(--bad);font-weight:600">Este arquivo parece ser da fatura que vence ${vencLbl(sugK)}, mas você escolheu a que vence ${vencLbl(mesK)}. <button class="link" id="rvSug">Usar a que vence ${vencLbl(sugK)}</button></p>`:""}${forap&&!(sugK&&sugK!==mesK)?`<p class="hint" style="color:var(--warn)">${forap} ${forap===1?"compra tem":"compras têm"} data fora do período desta fatura (${esc(meioNome(meio))} fecha dia ${cartao(meio).fecha}). Confira se escolheu o cartão e a fatura certos.</p>`:""}<p class="hint">Os itens marcados serão adicionados. Você pode renomear e trocar a categoria antes. Os nomes ficam guardados para as próximas importações.</p></div>
     <div id="rvL">${rows.map((r,j)=>`${j>0&&(r.status==="ok"||r.status==="rec"||r.status==="parcOk")&&!(rows[j-1].status==="ok"||rows[j-1].status==="rec"||rows[j-1].status==="parcOk")?`<div class="gh" style="padding:14px 16px 4px;font-size:13px;font-weight:600;color:var(--ink-3);border-top:1px solid var(--line)">Já estão no app (${n.ok+n.rec+n.parcOk})</div>`:""}<div class="rv ${r.on?"":"off"}" data-j="${j}"><input type="checkbox" ${r.on?"checked":""} aria-label="Incluir">
       <div class="g"><input data-f="desc" value="${esc(r.desc)}" aria-label="Descrição"><input data-f="valor" class="num" inputmode="decimal" value="${toIn(r.valor)}" aria-label="Valor">
       <select data-f="cat" class="wide" aria-label="Categoria">${cats.map(c=>`<option${c===r.cat?" selected":""}>${esc(c)}</option>`).join("")}${cats.includes(r.cat)?"":`<option selected>${esc(r.cat)}</option>`}</select></div>
@@ -1407,6 +1457,7 @@ function review(items,meio,mesK){
     const calcFatura=()=>{const mm2=peek(mesK);let t=mm2.lanc.filter(l=>l.meio===meio&&!fora.some(f=>f.del&&f.t==="l"&&f.id===l.id)).reduce((a,l)=>a+l.valor,0);
       t+=S.parcelas.filter(p=>p.cartao===meio&&!fora.some(f=>f.del&&f.t==="p"&&f.id===p.id)).reduce((a,p)=>{const n=mi-fromKey(p.inicio)+1;return a+(n>=1&&n<=p.total?p.valor:0);},0);
       return t+rows.filter(r=>r.on).reduce((a,r)=>a+(r.credit?-r.valor:r.valor),0);};
+    const sg=el.querySelector("#rvSug");if(sg)sg.onclick=()=>review(items,meio,sugK);
     el.querySelectorAll("#rvF .rv").forEach(div=>{const f=fora[+div.dataset.f];div.querySelector("input").onchange=e=>{f.del=e.target.checked;div.classList.toggle("off",!f.del);upd();};});
     const all=el.querySelector("#rvAll");if(all)all.onclick=()=>{const v=!fora.every(f=>f.del);fora.forEach(f=>f.del=v);el.querySelectorAll("#rvF .rv").forEach(div=>{div.querySelector("input").checked=v;div.classList.toggle("off",!v);});upd();};
     el.querySelectorAll(".rv").forEach(div=>{const r=rows[+div.dataset.j];
@@ -1416,7 +1467,14 @@ function review(items,meio,mesK){
     upd();
     el.querySelector("#rvGo").onclick=()=>{
       let a=0,p=0;const dl=new Set(fora.filter(f=>f.del&&f.t==="l").map(f=>f.id)),dp=new Set(fora.filter(f=>f.del&&f.t==="p").map(f=>f.id));
-      if(dl.size)M(mesK).lanc=M(mesK).lanc.filter(l=>!dl.has(l.id));if(dp.size)S.parcelas=S.parcelas.filter(x=>!dp.has(x.id));
+      if(dl.size)M(mesK).lanc=M(mesK).lanc.filter(l=>!dl.has(l.id));
+      const cc=cartao(meio);
+      if(cc){cc.fechas=cc.fechas||{};
+        if(items.venc&&key(idx(items.venc.y,items.venc.m))===mesK&&items.venc.d&&items.venc.d!==+cc.dia)cc.dia=items.venc.d;
+        if(items.close)cc.fechas[items.close.next?key(mi+1):mesK]=items.close.iso;
+        const vd=new Date(Math.floor(mi/12),mi%12,Math.min(+cc.dia,28));const fechou=(items.venc&&items.venc.hard)||vd<new Date();
+        if(fechou&&!(items.close&&!items.close.next)){const lim=key(mi)+"-"+String(cc.dia).padStart(2,"0");const ds=rows.filter(r=>r.data&&!r.parc&&!r.credit&&r.data<=lim&&!/iof|custo trans|anuidade|juros|encargo|multa/i.test(r.orig||"")).map(r=>r.data).sort();if(ds.length)cc.fechas[mesK]=ds[ds.length-1];}
+        const ks=Object.keys(cc.fechas).sort();if(ks.length)cc.fecha=+cc.fechas[ks[ks.length-1]].slice(8,10);}if(dp.size)S.parcelas=S.parcelas.filter(x=>!dp.has(x.id));
       rows.filter(r=>r.on).forEach(r=>{
         if((r.desc!==r.orig||r.cat!==autoCat(r.orig))&&!GENERIC.test(norm(r.orig)))S.regras[norm(r.orig)]={desc:r.desc,cat:r.cat};
         if(r.parc&&isCard){S.parcelas.push({id:uid(),cartao:meio,desc:r.desc,valor:r.valor,inicio:key(mi-(r.parc.n-1)),total:r.parc.t,cat:r.cat});p++;}
@@ -1476,7 +1534,7 @@ $("btnPriv").onclick=openPriv;
 ["sheet","sheet2"].forEach(id=>$(id).addEventListener("click",e=>{if(e.target===$(id))$(id).close();}));
 function renderAll(){renderInicio();renderHist();renderPlan();renderPend();}
 renderAll();
-window.__app={parseFatura,get S(){return S;},
+window.__app={parseFatura,pdfLines,ocrLines,get S(){return S;},
   setState(d){S=Object.assign(blank(),d);saveLocal();renderAll();},
   update(fn){fn(S);save();},
   toast:t=>toast(t),
